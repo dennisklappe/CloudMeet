@@ -7,6 +7,8 @@ import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { createCalendarEvent, cancelCalendarEvent, getValidAccessToken } from '$lib/server/google-calendar';
 import { sendRescheduleEmail, sendAdminRescheduleNotification, getEmailTemplates, isEmailEnabled } from '$lib/server/email';
+import { loadBusyTimes, parseUserSettings } from '$lib/server/busy';
+import { generateSlots, loadRulesByDay, resolveEventLimits } from '$lib/server/slots';
 
 export const POST: RequestHandler = async ({ request, platform }) => {
 	const env = platform?.env;
@@ -18,13 +20,13 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		const body = await request.json() as {
 			bookingId: string;
 			newStartTime: string;
-			newEndTime: string;
+			newEndTime?: string; // not used: the end follows from the event duration
 			timezone?: string;
 		};
-		const { bookingId, newStartTime, newEndTime, timezone } = body;
+		const { bookingId, newStartTime, timezone } = body;
 
 		// Validate required fields
-		if (!bookingId || !newStartTime || !newEndTime) {
+		if (!bookingId || !newStartTime) {
 			throw error(400, 'Missing required fields');
 		}
 
@@ -36,9 +38,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				`SELECT b.id, b.user_id, b.event_type_id, b.start_time, b.end_time,
 				b.attendee_name, b.attendee_email, b.attendee_notes, b.google_event_id,
 				e.name as event_name, e.slug as event_slug, e.description as event_description,
-				e.duration_minutes as duration,
+				e.duration_minutes as duration, e.availability_calendars, e.buffer_minutes,
+				e.min_notice_minutes, e.max_advance_days,
 				u.id as host_user_id, u.name as host_name, u.email as host_email,
-				u.contact_email, u.settings, u.brand_color
+				u.contact_email, u.settings, u.brand_color, u.timezone as host_timezone
 				FROM bookings b
 				JOIN event_types e ON b.event_type_id = e.id
 				JOIN users u ON b.user_id = u.id
@@ -59,44 +62,69 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				event_slug: string;
 				event_description: string | null;
 				duration: number;
+				availability_calendars: string | null;
+				buffer_minutes: number | null;
+				min_notice_minutes: number | null;
+				max_advance_days: number | null;
 				host_user_id: string;
 				host_name: string;
 				host_email: string;
 				contact_email: string | null;
 				settings: string | null;
 				brand_color: string | null;
+				host_timezone: string | null;
 			}>();
 
 		if (!originalBooking) {
 			throw error(404, 'Booking not found or already cancelled');
 		}
 
+		// The end time follows from the event duration, as for a new booking
 		const newStartDateTime = new Date(newStartTime);
-		const newEndDateTime = new Date(newEndTime);
+		if (Number.isNaN(newStartDateTime.getTime())) {
+			throw error(400, 'Invalid start time');
+		}
+		const newEndDateTime = new Date(newStartDateTime.getTime() + originalBooking.duration * 60 * 1000);
 		const oldStartDateTime = new Date(originalBooking.start_time);
 		const oldEndDateTime = new Date(originalBooking.end_time);
 
-		// Check for conflicts with existing bookings (excluding the original booking)
-		const conflict = await db
-			.prepare(
-				`SELECT id FROM bookings
-				WHERE user_id = ? AND status = 'confirmed' AND id != ?
-				AND (
-					(start_time <= ? AND end_time > ?)
-					OR (start_time < ? AND end_time >= ?)
-					OR (start_time >= ? AND end_time <= ?)
-				)`
-			)
-			.bind(
+		// Verify the new slot is offered, with the same check as a new booking. The booking
+		// being moved, and its own calendar event, do not block its new time.
+		const hostTimezone = originalBooking.host_timezone || 'UTC';
+		const hostDateFormat = new Intl.DateTimeFormat('en-CA', {
+			timeZone: hostTimezone,
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit'
+		});
+		const hostDate = hostDateFormat.format(newStartDateTime);
+		const rulesByDay = await loadRulesByDay(db, originalBooking.user_id, originalBooking.event_type_id);
+		const hostDayOfWeek = new Date(`${hostDate}T12:00:00Z`).getUTCDay();
+		const busy = (
+			await loadBusyTimes(
+				env,
+				db,
 				originalBooking.user_id,
-				bookingId,
-				newStartTime, newStartTime,
-				newEndTime, newEndTime,
-				newStartTime, newEndTime
+				parseUserSettings(originalBooking.settings),
+				originalBooking.availability_calendars,
+				new Date(newStartDateTime.getTime() - 24 * 60 * 60 * 1000),
+				new Date(newStartDateTime.getTime() + 48 * 60 * 60 * 1000)
 			)
-			.first();
+		).filter(
+			(b) =>
+				new Date(b.start).getTime() !== oldStartDateTime.getTime() ||
+				new Date(b.end).getTime() !== oldEndDateTime.getTime()
+		);
+		const offered = generateSlots({
+			dateStr: hostDate,
+			rules: rulesByDay.get(hostDayOfWeek) ?? [],
+			durationMinutes: originalBooking.duration,
+			timezone: hostTimezone,
+			busy,
+			limits: resolveEventLimits(originalBooking)
+		});
 
-		if (conflict) {
+		if (!offered.some((slot) => slot.start === newStartDateTime.toISOString())) {
 			throw error(409, 'This time slot is no longer available');
 		}
 
@@ -164,8 +192,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				WHERE id = ?`
 			)
 			.bind(
-				newStartTime,
-				newEndTime,
+				newStartDateTime.toISOString(),
+				newEndDateTime.toISOString(),
 				newCalendarEventId,
 				newMeetingUrl,
 				bookingId
@@ -184,11 +212,11 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			.bind(bookingId)
 			.run();
 
-		// Invalidate availability cache for both old and new dates
-		const oldDateStr = oldStartDateTime.toISOString().split('T')[0];
-		const newDateStr = newStartDateTime.toISOString().split('T')[0];
-		await env.KV.delete(`availability:${originalBooking.event_slug}:${oldDateStr}`);
-		await env.KV.delete(`availability:${originalBooking.event_slug}:${newDateStr}`);
+		// Invalidate availability cache for both old and new dates, keyed by host date like a new booking
+		for (const date of new Set([hostDateFormat.format(oldStartDateTime), hostDate])) {
+			await env.KV.delete(`availability:${originalBooking.event_slug}:${date}`);
+			await env.KV.delete(`availability:month:${originalBooking.event_slug}:${date.slice(0, 7)}`);
+		}
 
 		// Send reschedule email (not cancellation email!)
 		if (env.EMAILIT_API_KEY) {
