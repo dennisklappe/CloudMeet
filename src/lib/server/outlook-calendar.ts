@@ -119,32 +119,41 @@ export async function getOutlookBusyTimes(
 	const startISO = startDate.toISOString();
 	const endISO = endDate.toISOString();
 
-	const response = await fetch(
-		`https://graph.microsoft.com/v1.0/me/calendarView?startDateTime=${encodeURIComponent(startISO)}&endDateTime=${encodeURIComponent(endISO)}&$select=start,end,showAs`,
-		{
-			headers: {
-				Authorization: `Bearer ${accessToken}`,
-				'Content-Type': 'application/json'
-			}
-		}
-	);
-
-	if (!response.ok) {
-		const error = await response.text();
-		throw new Error(`Failed to fetch Outlook busy times: ${error}`);
-	}
-
-	const data = await response.json() as {
+	type CalendarViewPage = {
 		value: Array<{
 			start: { dateTime: string; timeZone: string };
 			end: { dateTime: string; timeZone: string };
 			showAs: string;
 		}>;
+		'@odata.nextLink'?: string;
 	};
 
-	// Filter to only busy/tentative events and convert to BusySlot format
-	return data.value
-		.filter(event => event.showAs === 'busy' || event.showAs === 'tentative')
+	// Graph pages the results: follow @odata.nextLink until there is none.
+	const events: CalendarViewPage['value'] = [];
+	let url: string | undefined =
+		`https://graph.microsoft.com/v1.0/me/calendarView?startDateTime=${encodeURIComponent(startISO)}&endDateTime=${encodeURIComponent(endISO)}&$select=start,end,showAs&$top=1000`;
+	while (url) {
+		const response = await fetch(url, {
+			headers: {
+				Authorization: `Bearer ${accessToken}`,
+				'Content-Type': 'application/json'
+			}
+		});
+
+		if (!response.ok) {
+			const error = await response.text();
+			throw new Error(`Failed to fetch Outlook busy times: ${error}`);
+		}
+
+		const data = (await response.json()) as CalendarViewPage;
+		events.push(...data.value);
+		url = data['@odata.nextLink'];
+	}
+
+	// Everything but free time blocks a slot: busy, tentative, out of office
+	// (oof) and unknown. Working elsewhere still means available.
+	return events
+		.filter(event => event.showAs !== 'free' && event.showAs !== 'workingElsewhere')
 		.map(event => ({
 			// Microsoft returns times without Z suffix, they're in the specified timezone
 			// Convert to ISO format
