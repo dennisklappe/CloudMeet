@@ -6,7 +6,7 @@
 import { error, redirect, fail } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 import { createCalendarEvent, cancelCalendarEvent, getValidAccessToken } from '$lib/server/google-calendar';
-import { sendAdminRescheduleNotification, sendAdminCancellationNotification } from '$lib/server/email';
+import { sendAdminRescheduleNotification, sendAdminCancellationNotification, getEmailTemplates, isEmailEnabled } from '$lib/server/email';
 
 export const load: PageServerLoad = async ({ params, url, platform }) => {
 	const db = platform?.env?.DB;
@@ -192,6 +192,37 @@ export const actions: Actions = {
 				.prepare(`UPDATE reschedule_proposals SET status = 'accepted', responded_at = CURRENT_TIMESTAMP WHERE id = ?`)
 				.bind(proposal.id)
 				.run();
+
+			// Move the reminders to the new time
+			await db
+				.prepare(`UPDATE scheduled_emails SET status = 'cancelled' WHERE booking_id = ? AND status = 'pending'`)
+				.bind(proposal.booking_id)
+				.run();
+
+			if (env.EMAILIT_API_KEY) {
+				try {
+					const templates = await getEmailTemplates(db, proposal.user_id);
+					const reminderTypes = ['reminder_24h', 'reminder_1h'] as const;
+					const reminderOffsets: Record<string, number> = {
+						'reminder_24h': 24 * 60 * 60 * 1000,
+						'reminder_1h': 60 * 60 * 1000
+					};
+					const newStart = new Date(proposal.proposed_start_time).getTime();
+					for (const reminderType of reminderTypes) {
+						if (isEmailEnabled(templates, reminderType)) {
+							const scheduledFor = new Date(newStart - reminderOffsets[reminderType]);
+							if (scheduledFor > new Date()) {
+								await db
+									.prepare(`INSERT INTO scheduled_emails (booking_id, template_type, scheduled_for) VALUES (?, ?, ?)`)
+									.bind(proposal.booking_id, reminderType, scheduledFor.toISOString())
+									.run();
+							}
+						}
+					}
+				} catch (reminderErr) {
+					console.error('Failed to schedule reminders:', reminderErr);
+				}
+			}
 
 			// Send admin notification about accepted reschedule
 			if (env.EMAILIT_API_KEY) {
