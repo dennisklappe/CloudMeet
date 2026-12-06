@@ -6,6 +6,7 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { createCalendarEvent, cancelCalendarEvent, getValidAccessToken } from '$lib/server/google-calendar';
+import { createOutlookCalendarEvent, cancelOutlookCalendarEvent, getValidOutlookAccessToken } from '$lib/server/outlook-calendar';
 import { sendRescheduleEmail, sendAdminRescheduleNotification, getEmailTemplates, isEmailEnabled } from '$lib/server/email';
 import { loadBusyTimes, parseUserSettings } from '$lib/server/busy';
 import { generateSlots, loadRulesByDay, resolveEventLimits } from '$lib/server/slots';
@@ -36,7 +37,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		const originalBooking = await db
 			.prepare(
 				`SELECT b.id, b.user_id, b.event_type_id, b.start_time, b.end_time,
-				b.attendee_name, b.attendee_email, b.attendee_notes, b.google_event_id,
+				b.attendee_name, b.attendee_email, b.attendee_notes, b.google_event_id, b.outlook_event_id,
 				e.name as event_name, e.slug as event_slug, e.description as event_description,
 				e.duration_minutes as duration, e.availability_calendars, e.buffer_minutes,
 				e.min_notice_minutes, e.max_advance_days,
@@ -58,6 +59,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				attendee_email: string;
 				attendee_notes: string | null;
 				google_event_id: string | null;
+				outlook_event_id: string | null;
 				event_name: string;
 				event_slug: string;
 				event_description: string | null;
@@ -128,56 +130,92 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			throw error(409, 'This time slot is no longer available');
 		}
 
-		// Cancel old Google Calendar event and create new one
+		// Move the event in the calendar that sent the original invite
 		let newCalendarEventId: string | null = null;
+		let newOutlookEventId: string | null = null;
 		let newMeetingUrl: string | null = null;
+		const notes = originalBooking.attendee_notes;
+		const eventSummary = `${originalBooking.event_name} with ${originalBooking.attendee_name}`;
+		const eventDescription = `${originalBooking.event_description || ''}\n\nAttendee: ${originalBooking.attendee_name} (${originalBooking.attendee_email})${notes ? `\n\nNotes from attendee:\n${notes}` : ''}`;
 
-		try {
-			const accessToken = await getValidAccessToken(
-				db,
-				originalBooking.user_id,
-				env.GOOGLE_CLIENT_ID,
-				env.GOOGLE_CLIENT_SECRET
-			);
+		if (originalBooking.outlook_event_id && env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET) {
+			try {
+				const outlookToken = await getValidOutlookAccessToken(
+					db,
+					originalBooking.user_id,
+					env.MICROSOFT_CLIENT_ID,
+					env.MICROSOFT_CLIENT_SECRET
+				);
 
-			// Cancel old calendar event if it exists
-			if (originalBooking.google_event_id) {
 				try {
-					await cancelCalendarEvent(accessToken, originalBooking.google_event_id);
+					await cancelOutlookCalendarEvent(outlookToken, originalBooking.outlook_event_id);
 				} catch (err) {
-					console.error('Error cancelling old Google Calendar event:', err);
+					console.error('Error cancelling old Outlook Calendar event:', err);
 				}
-			}
 
-			// Create new calendar event
-			const notes = originalBooking.attendee_notes;
-			const calendarEvent = await createCalendarEvent(accessToken, {
-				summary: `${originalBooking.event_name} with ${originalBooking.attendee_name}`,
-				description: `${originalBooking.event_description || ''}\n\nAttendee: ${originalBooking.attendee_name} (${originalBooking.attendee_email})${notes ? `\n\nNotes from attendee:\n${notes}` : ''}`,
-				start: {
-					dateTime: newStartDateTime.toISOString(),
-					timeZone: 'UTC'
-				},
-				end: {
-					dateTime: newEndDateTime.toISOString(),
-					timeZone: 'UTC'
-				},
-				attendees: [
-					{ email: originalBooking.attendee_email }
-				],
-				conferenceData: {
-					createRequest: {
-						requestId: crypto.randomUUID(),
-						conferenceSolutionKey: { type: 'hangoutsMeet' }
+				const outlookEvent = await createOutlookCalendarEvent(outlookToken, {
+					summary: eventSummary,
+					description: eventDescription,
+					startTime: newStartDateTime.toISOString(),
+					endTime: newEndDateTime.toISOString(),
+					attendeeEmail: originalBooking.attendee_email,
+					hostEmail: originalBooking.host_email,
+					createTeamsMeeting: true
+				});
+
+				newOutlookEventId = outlookEvent.id;
+				newMeetingUrl = outlookEvent.onlineMeeting?.joinUrl || null;
+			} catch (err) {
+				console.error('Error with Outlook Calendar:', err);
+				// Continue without calendar event if there's an error
+			}
+		} else {
+			try {
+				const accessToken = await getValidAccessToken(
+					db,
+					originalBooking.user_id,
+					env.GOOGLE_CLIENT_ID,
+					env.GOOGLE_CLIENT_SECRET
+				);
+
+				// Cancel old calendar event if it exists
+				if (originalBooking.google_event_id) {
+					try {
+						await cancelCalendarEvent(accessToken, originalBooking.google_event_id);
+					} catch (err) {
+						console.error('Error cancelling old Google Calendar event:', err);
 					}
 				}
-			});
 
-			newCalendarEventId = calendarEvent.id;
-			newMeetingUrl = calendarEvent.hangoutLink || calendarEvent.htmlLink || null;
-		} catch (err) {
-			console.error('Error with Google Calendar:', err);
-			// Continue without calendar event if there's an error
+				// Create new calendar event
+				const calendarEvent = await createCalendarEvent(accessToken, {
+					summary: eventSummary,
+					description: eventDescription,
+					start: {
+						dateTime: newStartDateTime.toISOString(),
+						timeZone: 'UTC'
+					},
+					end: {
+						dateTime: newEndDateTime.toISOString(),
+						timeZone: 'UTC'
+					},
+					attendees: [
+						{ email: originalBooking.attendee_email }
+					],
+					conferenceData: {
+						createRequest: {
+							requestId: crypto.randomUUID(),
+							conferenceSolutionKey: { type: 'hangoutsMeet' }
+						}
+					}
+				});
+
+				newCalendarEventId = calendarEvent.id;
+				newMeetingUrl = calendarEvent.hangoutLink || calendarEvent.htmlLink || null;
+			} catch (err) {
+				console.error('Error with Google Calendar:', err);
+				// Continue without calendar event if there's an error
+			}
 		}
 
 		// Update the booking with new times (keeping attendee info) and set status to confirmed
@@ -187,6 +225,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 					start_time = ?,
 					end_time = ?,
 					google_event_id = ?,
+					outlook_event_id = ?,
 					meeting_url = ?,
 					status = 'confirmed'
 				WHERE id = ?`
@@ -195,6 +234,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				newStartDateTime.toISOString(),
 				newEndDateTime.toISOString(),
 				newCalendarEventId,
+				newOutlookEventId,
 				newMeetingUrl,
 				bookingId
 			)
