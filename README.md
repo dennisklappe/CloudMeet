@@ -163,8 +163,9 @@ Each event type can override your global settings. Open **Dashboard** > an event
 | Minimum notice (minutes) | none | Slots closer than this to now are hidden and cannot be booked |
 | Booking window (days) | 60 | Slots further ahead than this are hidden and cannot be booked |
 | Custom hours | your global availability | Own weekly hours for this event type only |
+| Google calendars | your global calendar selection | Only events in the checked Google calendars block times for this event type |
 
-Existing installs need migration `0009_event_type_overrides.sql`; the deploy workflow applies it automatically.
+Existing installs need migrations `0009_event_type_overrides.sql` and `0010_event_type_google_calendars.sql`; the deploy workflow applies them automatically.
 
 ## Manual Deployment
 
