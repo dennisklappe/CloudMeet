@@ -5,6 +5,7 @@
 import { getBusyTimes, getValidAccessToken } from './google-calendar';
 import { getOutlookBusyTimes, getValidOutlookAccessToken } from './outlook-calendar';
 import type { TimeSlot } from './slots';
+import { parseGoogleCalendarIds } from './event-overrides';
 
 export interface BusyEnv {
 	GOOGLE_CLIENT_ID: string;
@@ -39,7 +40,8 @@ export async function loadBusyTimes(
 	settings: UserCalendarSettings,
 	eventAvailabilityCalendars: string | null,
 	from: Date,
-	to: Date
+	to: Date,
+	eventGoogleCalendarIds?: string | null
 ): Promise<TimeSlot[]> {
 	const calendars = eventAvailabilityCalendars || settings.defaultAvailabilityCalendars || 'both';
 	const busy: TimeSlot[] = [];
@@ -48,7 +50,9 @@ export async function loadBusyTimes(
 		try {
 			const accessToken = await getValidAccessToken(db, userId, env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET);
 			// Use selected calendars if configured, otherwise query all
-			busy.push(...(await getBusyTimes(accessToken, from, to, settings.selectedGoogleCalendars)));
+			// The event type's own selection wins over the global one
+			const googleIds = parseGoogleCalendarIds(eventGoogleCalendarIds) ?? settings.selectedGoogleCalendars;
+			busy.push(...(await getBusyTimes(accessToken, from, to, googleIds)));
 		} catch (err) {
 			console.error('Error fetching Google Calendar busy times:', err);
 		}

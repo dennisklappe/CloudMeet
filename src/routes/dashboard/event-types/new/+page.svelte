@@ -344,7 +344,7 @@
 						</div>
 					{/if}
 
-					<EventOverrides />
+					<EventOverrides hasGoogle={data.googleConnected} />
 
 					<!-- Is Active -->
 					<div class="flex items-center">

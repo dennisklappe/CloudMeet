@@ -38,7 +38,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				`SELECT b.id, b.user_id, b.event_type_id, b.start_time, b.end_time,
 				b.attendee_name, b.attendee_email, b.attendee_notes, b.google_event_id,
 				e.name as event_name, e.slug as event_slug, e.description as event_description,
-				e.duration_minutes as duration, e.availability_calendars, e.buffer_minutes,
+				e.duration_minutes as duration, e.availability_calendars, e.google_calendar_ids, e.buffer_minutes,
 				e.min_notice_minutes, e.max_advance_days,
 				u.id as host_user_id, u.name as host_name, u.email as host_email,
 				u.contact_email, u.settings, u.brand_color, u.timezone as host_timezone
@@ -63,6 +63,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				event_description: string | null;
 				duration: number;
 				availability_calendars: string | null;
+				google_calendar_ids: string | null;
 				buffer_minutes: number | null;
 				min_notice_minutes: number | null;
 				max_advance_days: number | null;
@@ -108,7 +109,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				parseUserSettings(originalBooking.settings),
 				originalBooking.availability_calendars,
 				new Date(newStartDateTime.getTime() - 24 * 60 * 60 * 1000),
-				new Date(newStartDateTime.getTime() + 48 * 60 * 60 * 1000)
+				new Date(newStartDateTime.getTime() + 48 * 60 * 60 * 1000),
+				originalBooking.google_calendar_ids
 			)
 		).filter(
 			(b) =>

@@ -14,6 +14,8 @@ export interface EventOverrides {
 	maxAdvanceDays: number | null;
 	/** null = follow the global schedule */
 	hours: EventHours[] | null;
+	/** null = follow the Google calendars selected in the global settings */
+	googleCalendarIds: string[] | null;
 }
 
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -51,11 +53,27 @@ export function parseEventOverrides(formData: FormData): EventOverrides | { erro
 		}
 	}
 
+	let googleCalendarIds: string[] | null = null;
+	if (formData.get('custom_google_calendars') === 'on') {
+		try {
+			const parsed = JSON.parse(formData.get('google_calendar_ids')?.toString() || '[]');
+			if (!Array.isArray(parsed) || parsed.some((id) => typeof id !== 'string' || !id || id.length > 320)) {
+				return { error: 'Invalid Google calendar selection' };
+			}
+			if (parsed.length === 0) return { error: 'Select at least one Google calendar, or turn the override off' };
+			if (parsed.length > 100) return { error: 'Too many Google calendars selected' };
+			googleCalendarIds = [...new Set(parsed as string[])];
+		} catch {
+			return { error: 'Invalid Google calendar selection' };
+		}
+	}
+
 	return {
 		bufferMinutes: (buffer as number | null) ?? 0,
 		minNoticeMinutes: notice as number | null,
 		maxAdvanceDays: advance as number | null,
-		hours
+		hours,
+		googleCalendarIds
 	};
 }
 
@@ -83,4 +101,16 @@ export async function saveEventHours(
 		);
 	}
 	await db.batch(statements);
+}
+
+/** Parse the stored JSON array; anything unusable means "follow the global selection". */
+export function parseGoogleCalendarIds(raw: string | null | undefined): string[] | null {
+	if (!raw) return null;
+	try {
+		const parsed = JSON.parse(raw);
+		if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((id) => typeof id === 'string' && id)) return parsed;
+	} catch {
+		// fall through
+	}
+	return null;
 }

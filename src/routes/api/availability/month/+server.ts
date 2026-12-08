@@ -49,7 +49,7 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 
 		const eventType = await db
 			.prepare(
-				`SELECT id, duration_minutes as duration, availability_calendars,
+				`SELECT id, duration_minutes as duration, availability_calendars, google_calendar_ids,
 					buffer_minutes, min_notice_minutes, max_advance_days
 				FROM event_types WHERE user_id = ? AND slug = ? AND is_active = 1`
 			)
@@ -58,6 +58,7 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 				id: string;
 				duration: number;
 				availability_calendars: string | null;
+				google_calendar_ids: string | null;
 				buffer_minutes: number | null;
 				min_notice_minutes: number | null;
 				max_advance_days: number | null;
@@ -88,7 +89,8 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 			userSettings,
 			eventType.availability_calendars,
 			rangeStart,
-			rangeEnd
+			rangeEnd,
+			eventType.google_calendar_ids
 		);
 
 		// Check each day in the month

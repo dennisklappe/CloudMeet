@@ -6,7 +6,7 @@ import { redirect, fail, error } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 import { getCurrentUser } from '$lib/server/auth';
 import { validateLength, validateFields, MAX_LENGTHS } from '$lib/server/validation';
-import { parseEventOverrides, saveEventHours } from '$lib/server/event-overrides';
+import { parseEventOverrides, parseGoogleCalendarIds, saveEventHours } from '$lib/server/event-overrides';
 
 export const load: PageServerLoad = async (event) => {
 	const userId = await getCurrentUser(event);
@@ -46,7 +46,7 @@ export const load: PageServerLoad = async (event) => {
 	const eventType = await db
 		.prepare(
 			`SELECT id, name, slug, duration_minutes as duration, description, is_active, cover_image,
-				availability_calendars, invite_calendar, buffer_minutes, min_notice_minutes, max_advance_days
+				availability_calendars, invite_calendar, buffer_minutes, min_notice_minutes, max_advance_days, google_calendar_ids
 			FROM event_types
 			WHERE id = ? AND user_id = ?`
 		)
@@ -64,6 +64,7 @@ export const load: PageServerLoad = async (event) => {
 			buffer_minutes: number | null;
 			min_notice_minutes: number | null;
 			max_advance_days: number | null;
+			google_calendar_ids: string | null;
 		}>();
 
 	if (!eventType) {
@@ -82,6 +83,7 @@ export const load: PageServerLoad = async (event) => {
 	return {
 		eventType,
 		customHours: customHours.results ?? [],
+		googleCalendarIds: parseGoogleCalendarIds(eventType.google_calendar_ids),
 		googleConnected: !!user?.google_refresh_token,
 		outlookConnected: !!user?.outlook_refresh_token,
 		outlookConfigured,
@@ -171,7 +173,7 @@ export const actions: Actions = {
 					`UPDATE event_types
 					SET name = ?, slug = ?, duration_minutes = ?, description = ?, is_active = ?, cover_image = ?,
 						availability_calendars = ?, invite_calendar = ?,
-						buffer_minutes = ?, min_notice_minutes = ?, max_advance_days = ?
+						buffer_minutes = ?, min_notice_minutes = ?, max_advance_days = ?, google_calendar_ids = ?
 					WHERE id = ? AND user_id = ?`
 				)
 				.bind(
@@ -186,6 +188,7 @@ export const actions: Actions = {
 					overrides.bufferMinutes,
 					overrides.minNoticeMinutes,
 					overrides.maxAdvanceDays,
+					overrides.googleCalendarIds ? JSON.stringify(overrides.googleCalendarIds) : null,
 					eventTypeId,
 					userId
 				)
