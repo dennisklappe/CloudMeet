@@ -362,6 +362,8 @@
 						minNoticeMinutes={data.eventType.min_notice_minutes}
 						maxAdvanceDays={data.eventType.max_advance_days}
 						rules={data.customHours}
+						hasGoogle={data.googleConnected}
+						googleCalendarIds={data.googleCalendarIds}
 					/>
 
 					<!-- Is Active -->

@@ -85,7 +85,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 		const eventType = await db
 			.prepare(
-				`SELECT id, name, duration_minutes as duration, description, invite_calendar, availability_calendars,
+				`SELECT id, name, duration_minutes as duration, description, invite_calendar, availability_calendars, google_calendar_ids,
 					buffer_minutes, min_notice_minutes, max_advance_days
 				FROM event_types WHERE user_id = ? AND slug = ? AND is_active = 1`
 			)
@@ -97,6 +97,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				description: string;
 				invite_calendar: string | null;
 				availability_calendars: string | null;
+				google_calendar_ids: string | null;
 				buffer_minutes: number | null;
 				min_notice_minutes: number | null;
 				max_advance_days: number | null;
@@ -144,7 +145,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			userSettings,
 			eventType.availability_calendars,
 			new Date(startDateTime.getTime() - 24 * 60 * 60 * 1000),
-			new Date(startDateTime.getTime() + 48 * 60 * 60 * 1000)
+			new Date(startDateTime.getTime() + 48 * 60 * 60 * 1000),
+			eventType.google_calendar_ids
 		);
 		const offered = generateSlots({
 			dateStr: hostDate,

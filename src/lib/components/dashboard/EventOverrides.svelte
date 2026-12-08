@@ -5,9 +5,52 @@
 		maxAdvanceDays?: number | null;
 		/** Existing custom hours, or null/undefined when the event follows the global schedule */
 		rules?: Array<{ day_of_week: number; start_time: string; end_time: string }> | null;
+		/** Show the Google calendar picker (only when Google is connected) */
+		hasGoogle?: boolean;
+		/** Google calendar ids this event checks, or null/undefined to follow the global selection */
+		googleCalendarIds?: string[] | null;
 	}
 
-	let { bufferMinutes = 0, minNoticeMinutes = null, maxAdvanceDays = null, rules = null }: Props = $props();
+	let { bufferMinutes = 0, minNoticeMinutes = null, maxAdvanceDays = null,
+		rules = null,
+		hasGoogle = false,
+		googleCalendarIds = null
+	}: Props = $props();
+
+	interface GoogleCalendar {
+		id: string;
+		summary: string;
+		primary?: boolean;
+	}
+
+	let customCalendars = $state(!!googleCalendarIds?.length);
+	let selectedCalendars = $state<string[]>(googleCalendarIds ?? []);
+	let googleCalendars = $state<GoogleCalendar[]>([]);
+	let calendarsLoading = $state(false);
+	let calendarsError = $state('');
+	let calendarsLoaded = false;
+
+	async function loadGoogleCalendars() {
+		calendarsLoaded = true;
+		calendarsLoading = true;
+		calendarsError = '';
+		try {
+			const response = await fetch('/api/calendars/google');
+			if (!response.ok) throw new Error('failed');
+			googleCalendars = ((await response.json()) as { calendars: GoogleCalendar[] }).calendars;
+		} catch {
+			calendarsLoaded = false;
+			calendarsError = 'Could not load your Google calendars';
+		} finally {
+			calendarsLoading = false;
+		}
+	}
+
+	$effect(() => {
+		if (hasGoogle && customCalendars && !calendarsLoaded) loadGoogleCalendars();
+	});
+
+	const calendarIdsJson = $derived(JSON.stringify(selectedCalendars));
 
 	const days = [
 		{ id: 1, name: 'Monday' },
@@ -70,6 +113,34 @@
 			Use custom hours for this event type (instead of your global availability)
 		</label>
 	</div>
+
+	{#if hasGoogle}
+		<div class="flex items-center mb-4">
+			<input type="checkbox" id="custom_google_calendars" name="custom_google_calendars" bind:checked={customCalendars} class="h-4 w-4 text-blue-600 rounded border-gray-300" />
+			<label for="custom_google_calendars" class="ml-2 text-sm text-gray-700">
+				Only check specific Google calendars for this event type (instead of your global selection)
+			</label>
+		</div>
+
+		{#if customCalendars}
+			<div class="mb-4 space-y-1">
+				{#if calendarsLoading}
+					<p class="text-sm text-gray-500">Loading calendars...</p>
+				{:else if calendarsError}
+					<p class="text-sm text-red-600">{calendarsError}</p>
+				{:else}
+					{#each googleCalendars as cal (cal.id)}
+						<label class="flex items-center gap-2 text-sm text-gray-700">
+							<input type="checkbox" value={cal.id} bind:group={selectedCalendars} class="h-4 w-4 text-blue-600 rounded border-gray-300" />
+							{cal.summary}{cal.primary ? ' (primary)' : ''}
+						</label>
+					{/each}
+					<p class="text-xs text-gray-500 mt-1">Events in calendars you leave unchecked will not block times for this event type</p>
+				{/if}
+			</div>
+			<input type="hidden" name="google_calendar_ids" value={calendarIdsJson} />
+		{/if}
+	{/if}
 
 	{#if customHours}
 		<div class="space-y-2">

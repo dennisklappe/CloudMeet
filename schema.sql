@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS event_types (
     is_active BOOLEAN DEFAULT 1,
     cover_image TEXT,
     availability_calendars TEXT DEFAULT 'both', -- 'google', 'outlook', 'both'
+    google_calendar_ids TEXT, -- JSON array of Google calendar ids to check for this event (NULL = global selection)
     invite_calendar TEXT DEFAULT 'google', -- 'google' or 'outlook'
     min_notice_minutes INTEGER, -- NULL = no minimum notice
     max_advance_days INTEGER, -- NULL = default booking window (60 days)

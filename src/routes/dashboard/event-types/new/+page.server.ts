@@ -120,10 +120,10 @@ export const actions: Actions = {
 			await db
 				.prepare(
 					`INSERT INTO event_types (user_id, name, slug, duration_minutes, description, is_active, cover_image, availability_calendars, invite_calendar,
-						buffer_minutes, min_notice_minutes, max_advance_days, created_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
+						buffer_minutes, min_notice_minutes, max_advance_days, google_calendar_ids, created_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
 				)
-				.bind(userId, name, slugStr, parseInt(duration.toString()), description, isActive ? 1 : 0, coverImage, availabilityCalendars, inviteCalendar, overrides.bufferMinutes, overrides.minNoticeMinutes, overrides.maxAdvanceDays)
+				.bind(userId, name, slugStr, parseInt(duration.toString()), description, isActive ? 1 : 0, coverImage, availabilityCalendars, inviteCalendar, overrides.bufferMinutes, overrides.minNoticeMinutes, overrides.maxAdvanceDays, overrides.googleCalendarIds ? JSON.stringify(overrides.googleCalendarIds) : null)
 				.run();
 
 			if (overrides.hours) {
